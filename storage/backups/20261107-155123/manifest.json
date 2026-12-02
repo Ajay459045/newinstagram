@@ -1,0 +1,32 @@
+{
+    "created": "2026-11-07T15:51:23+00:00",
+    "from": "1.1.0",
+    "to": "1.2.0",
+    "notes": "New: Analytics, Engine (yt-dlp update/upload/rollback/auto-update, Instagram cookies), database Backup with nightly option, tabbed Settings (Maintenance, Security blocklists + rate limit, SEO), real visitor IP behind Cloudflare, head-code gap fix. After applying, run server-setup.sh once on the server.",
+    "replaced": [
+        "database/schema.sql",
+        "index.php",
+        "server-setup.sh",
+        "assets/css/style.css",
+        "app/Resolver.php",
+        "app/icons.php",
+        "app/db.php",
+        "app/layout.php",
+        "app/bootstrap.php",
+        "app/admin.php",
+        "DEPLOY-AAPANEL.md",
+        "api/resolve.php",
+        "INSTAGRAM-STORIES.md",
+        "vps/resolver.py",
+        "vps/igdown-resolver.service",
+        "VERSION"
+    ],
+    "added": [
+        "app/stats.php",
+        "app/guard.php",
+        "app/admin_more.php",
+        "app/dbbackup.php",
+        "tools/backup.php"
+    ],
+    "deleted": []
+}

@@ -1,0 +1,24 @@
+# Apache rules for IGDown (aaPanel + Apache). Nginx users: paste deploy/nginx-aapanel.conf in the site config instead.
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set X-Frame-Options "SAMEORIGIN"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+</IfModule>
+
+<IfModule mod_rewrite.c>
+RewriteEngine On
+
+# Only the signed download endpoint of the local resolver is public; everything else under /_r/ is closed.
+RewriteRule ^_r/dl(.*)$ http://127.0.0.1:8787/dl$1 [P,QSA,L]
+RewriteRule ^_r/ - [R=404,L]
+
+# Never serve internal folders or secrets
+RewriteRule ^(app|storage|database|tools|tests|vps|deploy)(/|$) - [R=404,L]
+RewriteRule \.(md|sql|log|lock|service|py|sh)$ - [R=404,L]
+RewriteRule (^|/)\.(?!well-known) - [R=404,L]
+
+# Front controller: every other URL goes to index.php
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^ index.php [L,QSA]
+</IfModule>

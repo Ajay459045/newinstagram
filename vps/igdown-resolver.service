@@ -1,0 +1,21 @@
+[Unit]
+Description=IGDown resolver (yt-dlp)
+After=network-online.target
+
+[Service]
+User=igdres
+Environment=IGD_TOKEN=CHANGE_ME_LONG_RANDOM
+Environment=IGD_PUBLIC_BASE=https://yourdomain.com/_r
+Environment=YTDLP=/opt/igdown/venv/bin/yt-dlp
+Environment=IGD_DATA_DIR=/opt/igdown/data
+Environment=IGD_IG_COOKIES=/opt/igdown/data/ig_cookies.txt
+ExecStart=/opt/igdown/venv/bin/python /opt/igdown/resolver.py
+Restart=always
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/igdown/data
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
