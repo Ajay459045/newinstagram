@@ -10,7 +10,7 @@ Instagram Stories need a logged-in session. If (and only if) the site owner puts
 at IGD_IG_COOKIES, Stories (and posts that otherwise ask for login) use it. Visitors are never asked for a login.
 Needs: python3 (3.9+), yt-dlp. ffmpeg is optional but needed for MP3 audio and HD merging (apt-get install -y ffmpeg).
 """
-import base64, hashlib, hmac, html, ipaddress, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time
+import base64, hashlib, hmac, html, ipaddress, json, os, re, secrets, shutil, socket, subprocess, sys, tempfile, threading, time
 import urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -26,9 +26,14 @@ START = time.time()
 ALLOW_YOUTUBE = os.environ.get('IGD_ALLOW_YOUTUBE') == '1'               # off by default (YouTube terms)
 PROXY_PLATFORMS = set(filter(None, os.environ.get('IGD_PROXY_PLATFORMS', '*').split(',')))
 MAX_DL_BYTES = int(os.environ.get('IGD_MAX_DL_MB', '300')) * 1024 * 1024
-MAX_IN_BYTES = int(os.environ.get('IGD_MAX_INPUT_MB', '200')) * 1024 * 1024   # per input file for ffmpeg jobs
+# Modern 1080p streams can exceed 200 MB before the audio track is merged.
+# Keep an operator override, but make normal HD videos work out of the box.
+MAX_IN_BYTES = int(os.environ.get('IGD_MAX_INPUT_MB', '500')) * 1024 * 1024   # per input file for ffmpeg jobs
 BUSY = threading.Semaphore(int(os.environ.get('IGD_MAX_CONCURRENT', '4')))
 FFBUSY = threading.Semaphore(int(os.environ.get('IGD_MAX_FFMPEG', '2')))
+JOB_LOCK = threading.Lock()
+JOBS = {}
+JOB_TTL = 15 * 60
 UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36'
 HOSTS = {'instagram': ['instagram.com', 'instagr.am'], 'youtube': ['youtube.com', 'youtu.be'], 'facebook': ['facebook.com', 'fb.watch', 'fb.com'],
          'tiktok': ['tiktok.com'], 'twitter': ['twitter.com', 'x.com', 't.co'], 'pinterest': ['pinterest.com', 'pin.it'], 'reddit': ['reddit.com', 'redd.it'],
@@ -144,7 +149,7 @@ def _direct(f, ext, platform):
     if (platform in PROXY_PLATFORMS or '*' in PROXY_PLATFORMS) and PUBLIC_BASE: return _proxy({'u': f['url'], 'h': _hdrs(f), 'x': ext})
     return f['url']
 
-def _item_variants(it, platform, prefix='', single=True):
+def _item_variants(it, platform, prefix='', single=True, source_url=''):
     fl = it.get('formats') or ([it] if it.get('url') else [])
     groups = {'combined': [], 'video_only': [], 'audio': [], 'image': []}; seen = set()
     for f in fl:
@@ -171,7 +176,7 @@ def _item_variants(it, platform, prefix='', single=True):
             if not h or h in have: continue
             have.add(h)
             out.append({'label': f'{h}p HD', 'format': 'mp4', 'quality': h, 'type': 'video', 'audio': True, 'size': None,
-                        'download_url': _proxy({'k': 'merge', 'u': f['url'], 'a': a0['url'], 'h': _hdrs(f), 'ha': _hdrs(a0), 'x': 'mp4'})})
+                        'download_url': _proxy({'k': 'merge', 'u': f['url'], 'a': a0['url'], 'h': _hdrs(f), 'ha': _hdrs(a0), 'x': 'mp4', 's': source_url, 'fv': str(f.get('format_id') or ''), 'fa': str(a0.get('format_id') or '')})})
     out.sort(key=lambda v: -(v['quality'] or 0)); out = out[:4]
     for f in groups['image']:
         ext = (f.get('ext') or 'jpg').lower()
@@ -184,7 +189,7 @@ def _item_variants(it, platform, prefix='', single=True):
         src = (aud[:1] or comb[:1])[0]                       # audio-only stream if there is one, else a file that has sound
         if platform not in ('imgur',):
             out.append({'label': 'MP3 audio', 'format': 'mp3', 'quality': None, 'type': 'audio', 'audio': True, 'size': None,
-                        'download_url': _proxy({'k': 'audio', 'u': src['url'], 'h': _hdrs(src), 'x': 'mp3'})})
+                        'download_url': _proxy({'k': 'audio', 'u': src['url'], 'h': _hdrs(src), 'x': 'mp3', 's': source_url, 'fv': str(src.get('format_id') or '')})})
     elif aud and single:    # no ffmpeg: offer the original audio stream as-is (usually .m4a)
         f = aud[0]; ext = (f.get('ext') or 'm4a').lower()
         out.append({'label': 'Audio (' + ext.upper() + ')', 'format': ext, 'quality': None, 'type': 'audio', 'audio': True, 'size': f.get('filesize'), 'download_url': _direct(f, ext, platform)})
@@ -195,7 +200,8 @@ def normalize(info, platform):
     items = [i for i in (items or []) if i]; multi = len(items) > 1
     variants = []
     for n, it in enumerate(items, 1):
-        got = _item_variants(it, platform, f'Item {n}: ' if multi else '', single=not multi)
+        source_url = str(it.get('webpage_url') or info.get('webpage_url') or info.get('original_url') or '')
+        got = _item_variants(it, platform, f'Item {n}: ' if multi else '', single=not multi, source_url=source_url)
         if multi and got: got = got[:1]                       # carousel: best option per item
         variants += got
     if not variants: return {'success': False, 'platform': platform, 'error': 'unavailable'}
@@ -272,35 +278,153 @@ def open_upstream(url, hdrs, allow_hosts=None):
         except Exception: return None
     return None
 
-def fetch_to_file(url, hdrs, path):
-    up = open_upstream(url, hdrs)
-    if up is None: return False
-    n = 0
-    with open(path, 'wb') as fh:
-        while True:
-            c = up.read(65536)
-            if not c: break
-            n += len(c)
-            if n > MAX_IN_BYTES: return False
-            fh.write(c)
-    return n > 0
+def fetch_to_file(url, hdrs, path, progress=None, stage='Downloading file'):
+    """Download an input for ffmpeg without leaving a browser request hanging.
 
-def build_with_ffmpeg(d, tmp):
+    CDN media URLs occasionally accept a connection but never send the first
+    bytes.  urllib's connect timeout is not enough for that case, so keep a
+    socket read timeout and treat every read failure as an unavailable stream.
+    """
+    n = 0; total = 0
+    # Googlevideo can occasionally stop near the last chunk. Resume from the
+    # bytes already written instead of discarding a nearly complete stream.
+    for _ in range(3):
+        if total and n >= total: return n > 0
+        headers = dict(hdrs)
+        if n: headers['Range'] = 'bytes=' + str(n) + '-'
+        up = open_upstream(url, headers)
+        if up is None: continue
+        try:
+            sock = getattr(getattr(getattr(up, 'fp', None), 'raw', None), '_sock', None)
+            if sock: sock.settimeout(25)
+            cr = str(up.headers.get('Content-Range') or '')
+            match = re.search(r'/(\d+)$', cr)
+            if match: total = int(match.group(1))
+            elif not total:
+                try: total = n + int(up.headers.get('Content-Length') or 0)
+                except (TypeError, ValueError): total = 0
+            if progress: progress(stage, n, total)
+            with open(path, 'ab' if n else 'wb') as fh:
+                while True:
+                    if total and n >= total: return n > 0
+                    c = up.read(262144)
+                    if not c: return n > 0 and (not total or n >= total)
+                    n += len(c)
+                    if n > MAX_IN_BYTES: return False
+                    fh.write(c)
+                    if progress: progress(stage, n, total)
+        except Exception:
+            # The next pass adds a Range header and continues from n.
+            pass
+        finally:
+            try: up.close()
+            except Exception: pass
+    return bool(n and (not total or n >= total))
+
+def build_with_ffmpeg(d, tmp, progress=None):
     """-> (path, content_type, ext) or None. d is a verified token payload."""
     if not FFMPEG: return None
     base = [FFMPEG, '-nostdin', '-hide_banner', '-loglevel', 'error', '-y']
     if d.get('k') == 'audio':
         src, out = os.path.join(tmp, 'in.bin'), os.path.join(tmp, 'out.mp3')
-        if not fetch_to_file(d['u'], d.get('h') or {}, src): return None
+        if not fetch_to_file(d['u'], d.get('h') or {}, src, progress, 'Downloading audio'): return None
+        if progress: progress('Converting audio', 0, 0)
         cmd = base + ['-i', src, '-vn', '-map', '0:a:0', '-c:a', 'libmp3lame', '-b:a', '192k', out]; ctype = 'audio/mpeg'
     else:
         v, a, out = os.path.join(tmp, 'v.bin'), os.path.join(tmp, 'a.bin'), os.path.join(tmp, 'out.mp4')
-        if not fetch_to_file(d['u'], d.get('h') or {}, v) or not fetch_to_file(d['a'], d.get('ha') or {}, a): return None
+        # YouTube commonly serves separate video and audio streams. Fetching
+        # them concurrently removes one whole network wait from HD downloads.
+        # The callback reports their real combined byte count to the UI.
+        parts = {'video': [0, 0], 'audio': [0, 0]}; lock = threading.Lock(); ok = {}
+        def part_progress(name):
+            def emit(_stage, done, total):
+                with lock:
+                    parts[name] = [done, total]
+                    if progress: progress('Downloading video and audio', sum(x[0] for x in parts.values()), sum(x[1] for x in parts.values()))
+            return emit
+        def grab(name, url, headers, path): ok[name] = fetch_to_file(url, headers, path, part_progress(name), 'Downloading ' + name)
+        tv = threading.Thread(target=grab, args=('video', d['u'], d.get('h') or {}, v)); ta = threading.Thread(target=grab, args=('audio', d['a'], d.get('ha') or {}, a))
+        tv.start(); ta.start(); tv.join(); ta.join()
+        if not ok.get('video') or not ok.get('audio'): return None
+        if progress: progress('Merging video and audio', 0, 0)
         cmd = base + ['-i', v, '-i', a, '-map', '0:v:0', '-map', '1:a:0', '-c', 'copy', '-movflags', '+faststart', out]; ctype = 'video/mp4'
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=150)
     if r.returncode != 0 or not os.path.isfile(out) or os.path.getsize(out) == 0:
         print('ffmpeg failed:', _tail(r.stderr), flush=True); return None
     return out, ctype, os.path.splitext(out)[1][1:]
+
+def refresh_source_urls(d):
+    """Re-extract a media page when a short-lived CDN URL has expired."""
+    source = str(d.get('s') or '')
+    platform, _ = platform_of(source)
+    if not platform or not d.get('fv'): return False
+    info, err, _ = run_ytdlp(source)
+    if err or not info: return False
+    items = info.get('entries') if info.get('_type') == 'playlist' else [info]
+    item = next((x for x in (items or []) if x), None)
+    formats = (item or {}).get('formats') or []
+    by_id = {str(f.get('format_id') or ''): f for f in formats}
+    video = by_id.get(str(d.get('fv')))
+    audio = by_id.get(str(d.get('fa'))) if d.get('k') == 'merge' else video
+    if not video or not audio or not str(video.get('url') or '').startswith('https://') or not str(audio.get('url') or '').startswith('https://'): return False
+    d['u'], d['h'] = video['url'], _hdrs(video)
+    if d.get('k') == 'merge': d['a'], d['ha'] = audio['url'], _hdrs(audio)
+    return True
+
+# ---------- Prepared download jobs (real progress for MP3 / HD files) ----------
+def cleanup_jobs():
+    now = time.time(); old = []
+    with JOB_LOCK:
+        for jid, job in JOBS.items():
+            if now - job.get('updated', now) > JOB_TTL: old.append((jid, job.get('tmp')))
+        for jid, _ in old: JOBS.pop(jid, None)
+    for _, tmp in old:
+        if tmp: shutil.rmtree(tmp, ignore_errors=True)
+
+def job_data(jid):
+    cleanup_jobs()
+    with JOB_LOCK:
+        j = JOBS.get(jid)
+        return dict(j) if j else None
+
+def job_view(jid):
+    j = job_data(jid)
+    return {k: j.get(k) for k in ('state', 'stage', 'done', 'total', 'error', 'token')} if j else None
+
+def job_set(jid, **values):
+    with JOB_LOCK:
+        j = JOBS.get(jid)
+        if not j: return
+        j.update(values); j['updated'] = time.time()
+
+def prepare_job(tok):
+    d = unsign(tok)
+    if not d: return None, 'expired'
+    if d.get('k') not in ('audio', 'merge'): return {'direct': True}, ''
+    cleanup_jobs(); jid = secrets.token_urlsafe(18); tmp = tempfile.mkdtemp(prefix='igdjob')
+    job_set(jid)  # no-op until the entry is registered below
+    with JOB_LOCK:
+        JOBS[jid] = {'token': tok, 'tmp': tmp, 'state': 'working', 'stage': 'Waiting for a converter', 'done': 0, 'total': 0, 'error': '', 'updated': time.time()}
+    def report(stage, done, total): job_set(jid, stage=stage, done=int(done), total=int(total))
+    def work():
+        acquired = FFBUSY.acquire(timeout=25)
+        if not acquired:
+            job_set(jid, state='error', error='The converter is busy. Please try again.'); return
+        try:
+            report('Preparing file', 0, 0)
+            res = build_with_ffmpeg(d, tmp, report)
+            if not res and refresh_source_urls(d):
+                report('Refreshing the source and retrying', 0, 0)
+                res = build_with_ffmpeg(d, tmp, report)
+            if not res: job_set(jid, state='error', error='The source stream was unavailable. Please choose another quality and try again.'); return
+            path, ctype, ext = res
+            job_set(jid, state='ready', stage='Ready to download', path=path, type=ctype, ext=ext)
+        except Exception as ex:
+            print('prepare job error:', type(ex).__name__, flush=True)
+            job_set(jid, state='error', error='Could not prepare this file. Please try again.')
+        finally: FFBUSY.release()
+    threading.Thread(target=work, daemon=True).start()
+    return {'id': jid}, ''
 
 # ---------- Admin > Engine tools (token protected; only reachable from the website's PHP on 127.0.0.1) ----------
 YTDLP_URL = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp'
@@ -436,7 +560,10 @@ class H(BaseHTTPRequestHandler):
         p = urllib.parse.urlsplit(self.path)
         if p.path.startswith('/admin/'): return self.admin(p.path)
         if p.path == '/health': return self.send_json(200, {'ok': True, 'yt_dlp': ytdlp_version(), 'token_set': bool(TOKEN), 'public_base': PUBLIC_BASE, 'ffmpeg': bool(FFMPEG), 'ig_cookies': have_cookies(), 'engine': 2, 'admin_tools': data_ok()})
-        if p.path == '/dl': return self.dl(urllib.parse.parse_qs(p.query).get('t', [''])[0])
+        q = urllib.parse.parse_qs(p.query)
+        if p.path == '/prepare': return self.prepare(q.get('t', [''])[0])
+        if p.path == '/status': return self.progress(q.get('id', [''])[0])
+        if p.path == '/dl': return self.dl(q.get('t', [''])[0], q.get('job', [''])[0])
         self.send_json(404, {'success': False, 'error': 'not_found'})
     def do_POST(self):
         if self.path.startswith('/admin/'): return self.admin(self.path)
@@ -500,9 +627,36 @@ class H(BaseHTTPRequestHandler):
             print('admin error:', type(ex).__name__, ex, flush=True)
             return self.send_json(500, {'ok': False, 'message': 'Engine error: ' + type(ex).__name__})
         self.send_json(404, {'ok': False, 'error': 'not_found'})
-    def dl(self, tok):
+    def prepare(self, tok):
+        r, err = prepare_job(tok)
+        if not r: return self.send_json(403, {'success': False, 'error': err or 'expired'})
+        return self.send_json(200, {'success': True, **r})
+    def progress(self, jid):
+        j = job_view(jid)
+        if not j: return self.send_json(404, {'success': False, 'error': 'expired'})
+        j.pop('token', None)
+        return self.send_json(200, {'success': True, **j})
+    def send_prepared(self, job):
+        path = job.get('path')
+        if not path or not os.path.isfile(path): return self.send_json(410, {'success': False, 'error': 'expired'})
+        ext = ''.join(c for c in str(job.get('ext', 'mp4')) if c.isalnum())[:5] or 'bin'
+        self.send_response(200); self.send_header('Content-Type', job.get('type') or 'application/octet-stream')
+        self.send_header('Content-Length', str(os.path.getsize(path))); self.send_header('Content-Disposition', f'attachment; filename="igdown.{ext}"'); self.end_headers()
+        try:
+            with open(path, 'rb') as fh:
+                while True:
+                    c = fh.read(65536)
+                    if not c: break
+                    self.wfile.write(c)
+        except Exception: pass
+    def dl(self, tok, jid=''):
         d = unsign(tok)
         if not d: return self.send_json(403, {'success': False, 'error': 'expired'})
+        if jid:
+            j = job_data(jid)
+            if not j or not hmac.compare_digest(str(j.get('token') or ''), tok): return self.send_json(403, {'success': False, 'error': 'expired'})
+            if j.get('state') != 'ready': return self.send_json(409, {'success': False, 'error': 'preparing'})
+            return self.send_prepared(j)
         count_download()
         if d.get('k') in ('audio', 'merge'): return self.dl_ffmpeg(d)
         up = open_upstream(d['u'], d.get('h') or {})
@@ -519,22 +673,29 @@ class H(BaseHTTPRequestHandler):
                 self.wfile.write(c); sent += len(c)
         except Exception: pass
     def dl_ffmpeg(self, d):
-        if not FFBUSY.acquire(timeout=25): return self.send_json(503, {'success': False, 'error': 'provider_error'})
+        acquired = FFBUSY.acquire(timeout=25)
+        if not acquired: return self.send_json(503, {'success': False, 'error': 'provider_error'})
         tmp = tempfile.mkdtemp(prefix='igdff')
+        headers_sent = False
         try:
             res = build_with_ffmpeg(d, tmp)
             if not res: return self.send_json(502, {'success': False, 'error': 'unavailable'})
             path, ctype, ext = res
             self.send_response(200); self.send_header('Content-Type', ctype); self.send_header('Content-Length', str(os.path.getsize(path)))
-            self.send_header('Content-Disposition', f'attachment; filename="igdown.{ext}"'); self.end_headers()
+            self.send_header('Content-Disposition', f'attachment; filename="igdown.{ext}"'); self.end_headers(); headers_sent = True
             with open(path, 'rb') as fh:
                 while True:
                     c = fh.read(65536)
                     if not c: break
                     self.wfile.write(c)
-        except Exception as ex: print('dl_ffmpeg error:', type(ex).__name__, flush=True)
+        except Exception as ex:
+            print('dl_ffmpeg error:', type(ex).__name__, flush=True)
+            if not headers_sent:
+                try: self.send_json(502, {'success': False, 'error': 'unavailable'})
+                except Exception: pass
         finally:
-            FFBUSY.release(); shutil.rmtree(tmp, ignore_errors=True)
+            if acquired: FFBUSY.release()
+            shutil.rmtree(tmp, ignore_errors=True)
 
 if __name__ == '__main__':
     if not TOKEN: raise SystemExit('Set IGD_TOKEN (a long random secret) first.')

@@ -88,7 +88,58 @@
           var fmt = (v.format || '').toUpperCase(), lab = v.label || '', parts = [lab];
           if (fmt && lab.toUpperCase().indexOf(fmt) < 0) parts.push(fmt);
           if (v.type === 'audio' || /HD$/.test(lab)) slow = true;
-          a.setAttribute('download', ''); a.textContent = tr('dl', 'Download') + ' ' + parts.filter(Boolean).join(' \u00b7 '); row.appendChild(a);
+          a.setAttribute('download', ''); a.textContent = tr('dl', 'Download') + ' ' + parts.filter(Boolean).join(' \u00b7 ');
+          // MP3/HD files have to be built on the resolver. The progress data
+          // below is emitted from the actual input-byte reads, not a timer.
+          a.addEventListener('click', function (ev) {
+            ev.preventDefault();
+            if (a.dataset.pending === '1') return;
+            var source = new URL(a.href, window.location.href);
+            function startFile(url) {
+              var frame = document.createElement('iframe');
+              frame.hidden = true; frame.setAttribute('aria-hidden', 'true'); frame.src = url;
+              document.body.appendChild(frame);
+              window.setTimeout(function () { if (frame.parentNode) frame.parentNode.removeChild(frame); }, 300000);
+            }
+            // Direct files are already hosted upstream; let the browser show
+            // its native byte progress for those downloads.
+            if (!/\/_r\/dl$/.test(source.pathname)) { startFile(source.href); return; }
+            a.dataset.pending = '1';
+            var original = a.textContent;
+            Array.prototype.forEach.call(row.querySelectorAll('a'), function (b) { b.classList.add('is-preparing'); b.setAttribute('aria-disabled', 'true'); });
+            a.textContent = 'Preparing ' + (fmt || 'file') + '\u2026';
+            var meter = box.querySelector('.download-progress');
+            if (!meter) { meter = document.createElement('div'); meter.className = 'download-progress'; meter.innerHTML = '<div class="download-progress-bar"><i></i></div><small></small>'; box.appendChild(meter); }
+            function showProgress(s) {
+              var pct = s.total > 0 ? Math.max(0, Math.min(100, Math.round((s.done || 0) * 100 / s.total))) : null;
+              meter.classList.toggle('indeterminate', pct === null);
+              meter.querySelector('i').style.width = pct === null ? '' : pct + '%';
+              meter.querySelector('small').textContent = (s.stage || 'Preparing file') + (pct === null ? '' : ' · ' + pct + '%');
+              say((s.stage || 'Preparing your file') + (pct === null ? '\u2026' : ' ' + pct + '%'), 'okc');
+            }
+            function reset(message) {
+              Array.prototype.forEach.call(row.querySelectorAll('a'), function (b) { b.classList.remove('is-preparing'); b.removeAttribute('aria-disabled'); b.dataset.pending = ''; });
+              a.textContent = original; if (message) say(message, 'err');
+            }
+            (async function () {
+              try {
+                var prep = new URL(source.href); prep.pathname = prep.pathname.replace(/\/dl$/, '/prepare');
+                var first = await fetch(prep.href, { credentials: 'same-origin' }); var job = await first.json();
+                if (!first.ok || !job.success) throw new Error('Could not start the download.');
+                if (job.direct) { startFile(source.href); meter.remove(); reset(); return; }
+                var status = new URL(source.href); status.pathname = status.pathname.replace(/\/dl$/, '/status'); status.search = '?id=' + encodeURIComponent(job.id);
+                while (true) {
+                  await new Promise(function (resolve) { window.setTimeout(resolve, 700); });
+                  var response = await fetch(status.href, { credentials: 'same-origin', cache: 'no-store' }); var state = await response.json();
+                  if (!response.ok || !state.success) throw new Error('Preparation expired. Please try again.');
+                  showProgress(state);
+                  if (state.state === 'ready') { meter.querySelector('i').style.width = '100%'; meter.classList.remove('indeterminate'); startFile(source.href + '&job=' + encodeURIComponent(job.id)); reset(); return; }
+                  if (state.state === 'error') throw new Error(state.error || 'Could not prepare this file.');
+                }
+              } catch (error) { reset(error.message || 'Could not prepare this file.'); }
+            })();
+          });
+          row.appendChild(a);
         });
         box.appendChild(row);
         if (d.message) { var n = document.createElement('p'); n.textContent = d.message; box.appendChild(n); }

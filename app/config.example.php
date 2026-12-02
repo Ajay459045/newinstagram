@@ -1,7 +1,7 @@
 <?php
 // Copy to app/config.php and edit. app/ must NOT be reachable from the web (see deploy/nginx-aapanel.conf).
 return [
-  'site_name'  => 'IGDown',
+  'site_name'  => 'YTDown',
   'base_url'   => 'https://yourdomain.com',        // exact public URL, no trailing slash
   'contact_email' => '',                            // optional: also e-mail contact messages here (needs working mail on the VPS)
   'db' => ['host' => '127.0.0.1', 'name' => 'igdown', 'user' => 'igdown', 'pass' => 'CHANGE_ME'],
@@ -16,7 +16,7 @@ return [
   ],
   'rate_limit' => ['resolve' => [10, 60], 'mobile_resolve' => [10, 60], 'contact' => [3, 600]],   // [requests, seconds] per IP
   'free_methods' => ['reddit' => true, 'opengraph' => true],        // fallbacks used only when the resolver is off
-  'allow_youtube' => false,                         // keep false: YouTube's terms forbid downloading. Turning on is your legal responsibility.
+  'allow_youtube' => true,                          // Requires IGD_ALLOW_YOUTUBE=1 in the resolver service.
   // Local yt-dlp resolver (vps/resolver.py) running on the same server.
   'vps' => [
     'enabled'   => true,

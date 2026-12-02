@@ -39,6 +39,7 @@ Environment=IGD_PUBLIC_BASE=$URL/_r
 Environment=YTDLP=/opt/igdown/venv/bin/yt-dlp
 Environment=IGD_DATA_DIR=/opt/igdown/data
 Environment=IGD_IG_COOKIES=/opt/igdown/data/ig_cookies.txt
+Environment=IGD_ALLOW_YOUTUBE=1
 ExecStart=/opt/igdown/venv/bin/python /opt/igdown/resolver.py
 Restart=always
 RestartSec=2

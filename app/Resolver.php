@@ -92,7 +92,14 @@ final class Resolver {
     if (empty($d['success'])) { $e = (string)($d['error'] ?? ''); if ($code === 401) log_line('vps token rejected (token in config.php differs from IGD_TOKEN)'); else log_line('vps error ' . ($e ?: 'none') . ' for ' . $pf . (!empty($d['detail']) && is_string($d['detail']) ? ': ' . substr((string)preg_replace('/\s+/', ' ', $d['detail']), 0, 240) : '')); return self::fail(isset(self::MSG[$e]) ? $e : 'provider_error', $pf); }
     $out = [];
     foreach (is_array($d['variants'] ?? null) ? $d['variants'] : [] as $v) {
-      $u = only_https($v['download_url'] ?? null); if (!$u) continue;
+      $u = only_https($v['download_url'] ?? null);
+      // Only the Windows local-development runner may return a loopback HTTP URL.
+      // Production responses remain HTTPS-only.
+      if (!$u && getenv('IGD_LOCAL_DEV') === '1') {
+        $candidate = (string)($v['download_url'] ?? ''); $parts = parse_url($candidate);
+        if (($parts['scheme'] ?? '') === 'http' && in_array($parts['host'] ?? '', ['localhost', '127.0.0.1', '[::1]'], true)) $u = $candidate;
+      }
+      if (!$u) continue;
       $out[] = ['label' => (string)($v['label'] ?? 'Download'), 'format' => (string)($v['format'] ?? ''), 'quality' => is_int($v['quality'] ?? null) ? $v['quality'] : null,
         'type' => (string)($v['type'] ?? ''), 'audio' => $v['audio'] ?? null, 'size' => is_int($v['size'] ?? null) ? $v['size'] : null, 'download_url' => $u];
     }

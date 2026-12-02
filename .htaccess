@@ -8,8 +8,8 @@
 <IfModule mod_rewrite.c>
 RewriteEngine On
 
-# Only the signed download endpoint of the local resolver is public; everything else under /_r/ is closed.
-RewriteRule ^_r/dl(.*)$ http://127.0.0.1:8787/dl$1 [P,QSA,L]
+# Only signed download preparation/status endpoints of the local resolver are public; everything else under /_r/ is closed.
+RewriteRule ^_r/(dl|prepare|status)(.*)$ http://127.0.0.1:8787/$1$2 [P,QSA,L]
 RewriteRule ^_r/ - [R=404,L]
 
 # Never serve internal folders or secrets

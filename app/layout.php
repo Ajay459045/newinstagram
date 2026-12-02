@@ -16,15 +16,16 @@ function head(string $title, string $desc, string $path, array $crumbs = [], int
 <title><?= e($title) ?></title><meta name="description" content="<?= e($desc) ?>">
 <?php if ($status === 404 || $noindex || $hide): ?><meta name="robots" content="noindex,nofollow"><?php else: ?><link rel="canonical" href="<?= e($url) ?>"><?php foreach (LANGS as $lc => $_): ?><link rel="alternate" hreflang="<?= e($lc) ?>" href="<?= e(base_url() . lurl($path, $lc)) ?>"><?php endforeach; ?><link rel="alternate" hreflang="x-default" href="<?= e(base_url() . $path) ?>"><?php endif; ?>
 <meta property="og:title" content="<?= e($title) ?>"><meta property="og:description" content="<?= e($desc) ?>"><meta property="og:type" content="website"><meta property="og:url" content="<?= e($url) ?>"><meta property="og:image" content="<?= e(base_url()) ?>/assets/img/thumbnail.png"><meta name="twitter:card" content="summary">
-<meta name="csrf-token" content="<?= e(csrf_token()) ?>"><meta name="theme-color" content="#5b3df5">
+<meta name="csrf-token" content="<?= e(csrf_token()) ?>"><meta name="theme-color" content="#111827">
 <link rel="icon" href="/assets/img/fav.ico"><link rel="apple-touch-icon" href="/assets/img/apple-icon-180x180.png">
 <link rel="stylesheet" href="/assets/css/style.css?v=<?= (int)@filemtime(__DIR__ . '/../assets/css/style.css') ?>"><script type="application/ld+json"><?= json_encode($ld, JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) ?></script><?php if ($ads) ad_head(); ?></head><body>
 <a class="skip" href="#main">Skip to content</a>
 <?= icon_sprite() ?>
-<header class="hd"><div class="wrap hd-in"><a class="logo" href="<?= e(lurl('/')) ?>" aria-label="<?= e($sn) ?>"><svg class="logo-m" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-logo"/></svg><span><?= e($sn) ?></span></a>
+<header class="hd"><div class="wrap hd-in"><a class="logo" href="<?= e(lurl('/')) ?>" aria-label="<?= e($sn) ?>"><span class="brand-mark" aria-hidden="true">▶</span><span><?= e($sn) ?></span></a>
 <button class="burger" type="button" aria-label="<?= e(t('menu')) ?>" aria-expanded="false" aria-controls="nav"><span class="bars" aria-hidden="true"></span></button>
-<nav id="nav" class="nav" aria-label="Main"><a href="<?= e(lurl('/')) ?>"><?= e(t('nav_home')) ?></a>
-<?php foreach (['/instagram-reels-downloader' => ['reel', hx('m_reel_l')], '/instagram-story-downloader' => ['story', hx('m_story_l')], '/instagram-audio-downloader' => ['audio', hx('m_audio_l')]] as $u => [$ic, $n]): if (platform_on('instagram')): ?><a href="<?= e(lurl($u)) ?>"><?= ui($ic, 'ui nv') ?><span><?= e($n) ?></span></a><?php endif; endforeach; ?>
+<nav id="nav" class="nav" aria-label="Main"><a href="<?= e(lurl('/')) ?>">Home</a>
+<?php if (platform_on('youtube')): ?><a href="<?= e(lurl('/youtube-downloader')) ?>"><?= pico('youtube', 'sm') ?><span>YouTube</span></a><?php endif; ?>
+<?php if (platform_on('instagram')): ?><a href="<?= e(lurl('/instagram-reels-downloader')) ?>"><?= pico('instagram', 'sm') ?><span>Instagram</span></a><?php endif; ?>
 <details class="more"><summary><?= ui('down') ?><span><?= e(t('nav_all')) ?></span></summary><div><?php foreach (all_pages() as $s => $p): if (!platform_on($p[0]) || in_array($s, ['instagram-reels-downloader', 'instagram-story-downloader', 'instagram-audio-downloader'], true)) continue; ?><a href="<?= e(lurl('/' . $s)) ?>"><?= pico($p[0], 'sm') ?><span><?= e($p[1]) ?></span></a><?php endforeach; ?></div></details>
 <a href="<?= e(lurl('/about')) ?>"><?= e(t('nav_about')) ?></a>
 <details class="lang"><summary><?= ui('globe') ?><span><?= e(LANGS[lang()][0]) ?></span></summary><div><?php $rt = (string)($GLOBALS['ROUTE'] ?? ''); foreach (LANGS as $lc => [$ln]): $href = $lc === 'en' ? '/en' . ($rt === '' ? '' : '/' . $rt) : lurl('/' . $rt, $lc); ?><a href="<?= e($href) ?>" hreflang="<?= e($lc) ?>" lang="<?= e($lc) ?>"<?= $lc === lang() ? ' class="cur"' : '' ?>><?= e($ln) ?></a><?php endforeach; ?></div></details>
@@ -35,7 +36,7 @@ function foot(): void {
   $dl = ['instagram-reels-downloader' => ['instagram', 'Instagram Reels'], 'instagram-story-downloader' => ['instagram', 'Instagram Story'], 'instagram-audio-downloader' => ['instagram', 'Instagram Audio'], 'facebook-downloader' => ['facebook', 'Facebook'], 'tiktok-downloader' => ['tiktok', 'TikTok'], 'x-downloader' => ['twitter', 'X (Twitter)'],
     'pinterest-downloader' => ['pinterest', 'Pinterest'], 'reddit-downloader' => ['reddit', 'Reddit'], 'whatsapp-status-saver' => ['whatsapp', 'WhatsApp Status']];
   ?></main><?php if (http_response_code() === 200) ad('footer_above'); ?><footer class="ft"><div class="wrap">
-<div class="ft-top"><div class="ft-brand"><a class="logo" href="<?= e(lurl('/')) ?>" aria-label="<?= e(site_name()) ?>"><svg class="logo-m" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-logo"/></svg><span><?= e(site_name()) ?></span></a>
+<div class="ft-top"><div class="ft-brand"><a class="logo" href="<?= e(lurl('/')) ?>" aria-label="<?= e(site_name()) ?>"><span class="brand-mark" aria-hidden="true">▶</span><span><?= e(site_name()) ?></span></a>
 <p><?= e(lang() === 'en' ? setting('footer_text', t('ft_blurb')) : t('ft_blurb')) ?></p>
 <div class="ft-soc"><?php foreach (ICON_KEYS as $k): if (!isset($first[$k])) continue; ?><a href="<?= e(lurl('/' . $first[$k][0])) ?>" aria-label="<?= e($first[$k][1]) ?>" title="<?= e($first[$k][1]) ?>"><?= pico($k) ?></a><?php endforeach; ?></div></div>
 <nav class="ft-col" aria-label="<?= e(t('ft_dl')) ?>"><h4><?= e(t('ft_dl')) ?></h4><?php foreach ($dl as $s => [$k, $n]): if (!platform_on($k)) continue; ?><a href="<?= e(lurl('/' . $s)) ?>"><?= pico($k, 'sm') ?><span><?= e($n) ?></span></a><?php endforeach; ?><a href="<?= e(lurl('/')) ?>#platforms"><?= ui('down') ?><span><?= e(t('nav_all')) ?></span></a></nav>

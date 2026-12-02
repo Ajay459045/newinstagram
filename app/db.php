@@ -4,6 +4,10 @@ declare(strict_types=1);
 function db(): ?PDO {
   static $pdo = false;
   if ($pdo !== false) return $pdo;
+  // The local Windows preview uses the resolver directly and normally has no
+  // MySQL service running. Avoid a connection timeout on every page request;
+  // production installations keep their normal database behaviour.
+  if (getenv('IGD_LOCAL_DEV') === '1') return $pdo = null;
   $c = cfg('db', []);
   if (empty($c['name'])) return $pdo = null;
   try {
