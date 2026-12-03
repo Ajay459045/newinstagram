@@ -24,7 +24,8 @@ if (!$ffmpeg -or !(Test-Path $ffmpeg)) { throw 'FFmpeg runtime is missing. Run .
 if (!(Get-NetTCPConnection -LocalPort $ResolverPort -State Listen -ErrorAction SilentlyContinue)) {
   $env:IGD_TOKEN = $token
   $env:IGD_ALLOW_YOUTUBE = '1'
-  $env:IGD_PUBLIC_BASE = "http://localhost:$WebPort/_r"
+  # Download URLs must use the PC's LAN address; localhost would point back to the phone.
+  $env:IGD_PUBLIC_BASE = "http://192.168.29.48:$WebPort/_r"
   $env:IGD_BIND = '127.0.0.1'
   $env:IGD_PORT = "$ResolverPort"
   $env:YTDLP = $ytdlp
@@ -35,7 +36,8 @@ if (!(Get-NetTCPConnection -LocalPort $ResolverPort -State Listen -ErrorAction S
 if (!(Get-NetTCPConnection -LocalPort $WebPort -State Listen -ErrorAction SilentlyContinue)) {
   $env:IGD_LOCAL_DEV = '1'
   $router = Join-Path $root '.local-router.php'
-  Start-Process -FilePath $php -ArgumentList '-S', "localhost:$WebPort", $router -WorkingDirectory $root -WindowStyle Hidden
+  # Bind on the LAN too, so a physical Expo Go device can reach the PHP API.
+  Start-Process -FilePath $php -ArgumentList '-S', "0.0.0.0:$WebPort", $router -WorkingDirectory $root -WindowStyle Hidden
 }
 
 Start-Sleep -Seconds 2

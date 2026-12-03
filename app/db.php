@@ -30,7 +30,7 @@ function setting(string $k, string $d = ''): string {
   if ($all === null) { $all = []; foreach (dbrows('SELECT k, v FROM settings') as $r) $all[$r['k']] = (string)$r['v']; }
   return $all[$k] ?? $d;
 }
-function site_name(): string { return setting('site_name', (string)cfg('site_name', 'IGDown')); }
+function site_name(): string { return setting('site_name', (string)cfg('site_name', 'YTDown')); }
 function page_row(string $slug): ?array {
   static $all = null;
   if ($all === null) { $all = []; foreach (dbrows('SELECT * FROM pages') as $r) $all[$r['slug']] = $r; }

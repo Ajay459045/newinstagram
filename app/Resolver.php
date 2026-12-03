@@ -97,7 +97,7 @@ final class Resolver {
       // Production responses remain HTTPS-only.
       if (!$u && getenv('IGD_LOCAL_DEV') === '1') {
         $candidate = (string)($v['download_url'] ?? ''); $parts = parse_url($candidate);
-        if (($parts['scheme'] ?? '') === 'http' && in_array($parts['host'] ?? '', ['localhost', '127.0.0.1', '[::1]'], true)) $u = $candidate;
+        if (($parts['scheme'] ?? '') === 'http' && in_array($parts['host'] ?? '', ['localhost', '127.0.0.1', '[::1]', '192.168.29.48'], true)) $u = $candidate;
       }
       if (!$u) continue;
       $out[] = ['label' => (string)($v['label'] ?? 'Download'), 'format' => (string)($v['format'] ?? ''), 'quality' => is_int($v['quality'] ?? null) ? $v['quality'] : null,

@@ -109,7 +109,7 @@ def run_ytdlp(url, use_cookies=False):
     if not BUSY.acquire(timeout=12): return None, 'provider_error', 'resolver busy (too many parallel requests)'
     tmp = None
     try:
-        cmd = ytdlp_cmd() + ['--ignore-config', '--no-cookies-from-browser', '--no-cache-dir', '-J', '--no-playlist', '--no-warnings', '--socket-timeout', '15']
+        cmd = ytdlp_cmd() + ['--ignore-config', '--no-cookies-from-browser', '--no-cache-dir', '-J', '--no-playlist', '--no-warnings', '--socket-timeout', '15', '--format-sort', 'res,fps,codec:avc:m4a']
         if use_cookies:
             tmp = tempfile.mkdtemp(prefix='igdck'); cf = os.path.join(tmp, 'c.txt'); shutil.copyfile(IG_COOKIES, cf); cmd += ['--cookies', cf]
         r = subprocess.run(cmd + ['--', url], capture_output=True, text=True, timeout=45)
